@@ -1,0 +1,162 @@
+#
+# sxhkdrc — hackenv
+# super = tecla Windows. Recargar este archivo: super + Escape
+#
+
+# ===== aplicaciones =====
+
+# terminal
+super + Return
+	kitty
+
+# lanzador de aplicaciones
+super + d
+	rofi -show drun -theme ~/.config/rofi/theme.rasi
+
+# cambiar entre ventanas abiertas
+alt + Tab
+	rofi -show window -theme ~/.config/rofi/theme.rasi
+
+# navegador / burp
+super + shift + f
+	firefox
+super + shift + b
+	burpsuite
+
+# ===== hackenv =====
+
+# fondo de pantalla: selector visual / al azar
+super + alt + w
+	setwall
+super + alt + shift + w
+	setwall --random
+
+# tema de colores
+super + alt + t
+	hackenv theme
+
+# recargar todo el entorno (barra, compositor, notificaciones, atajos)
+super + shift + r
+	hackenv reload
+
+# mostrar / ocultar la barra
+super + ctrl + b
+	polybar-msg cmd toggle
+
+# menú de sesión (bloquear, cerrar sesión, reiniciar, apagar)
+super + x
+	hackenv-powermenu
+
+# bloquear pantalla
+ctrl + alt + l
+	hackenv-lock
+
+# recargar sxhkd
+super + Escape
+	pkill -USR1 -x sxhkd
+
+# ===== bspwm =====
+
+# salir / reiniciar bspwm
+super + alt + {q,r}
+	bspc {quit,wm -r}
+
+# cerrar / matar ventana
+super + {_,shift + }w
+	bspc node -{c,k}
+
+# alternar mosaico / monóculo
+super + m
+	bspc desktop -l next
+
+# mandar el último nodo marcado al último preseleccionado
+super + y
+	bspc node newest.marked.local -n newest.!automatic.local
+
+# intercambiar con la ventana más grande
+super + g
+	bspc node -s biggest.window
+
+# ===== estados y flags =====
+
+# mosaico / pseudo-mosaico / flotante / pantalla completa
+super + {t,shift + t,s,f}
+	bspc node -t {tiled,pseudo_tiled,floating,fullscreen}
+
+# marcar / bloquear / fijar / privado
+super + ctrl + {m,x,y,z}
+	bspc node -g {marked,locked,sticky,private}
+
+# ===== foco e intercambio =====
+
+# enfocar / mover ventana en una dirección
+super + {_,shift + }{Left,Down,Up,Right}
+	bspc node -{f,s} {west,south,north,east}
+
+# enfocar padre / hermano / primero / segundo
+super + {p,b,comma,period}
+	bspc node -f @{parent,brother,first,second}
+
+# siguiente / anterior ventana del escritorio
+super + {_,shift + }c
+	bspc node -f {next,prev}.local.!hidden.window
+
+# escritorio siguiente / anterior
+super + bracket{left,right}
+	bspc desktop -f {prev,next}.local
+
+# último nodo / escritorio
+super + {grave,Tab}
+	bspc {node,desktop} -f last
+
+# historial de foco
+super + {o,i}
+	bspc wm -h off; \
+	bspc node {older,newer} -f; \
+	bspc wm -h on
+
+# ir a / mandar al escritorio N
+super + {_,shift + }{1-9,0}
+	bspc {desktop -f,node -d} '^{1-9,10}'
+
+# ===== preselección =====
+
+super + ctrl + alt + {Left,Down,Up,Right}
+	bspc node -p {west,south,north,east}
+
+super + ctrl + {1-9}
+	bspc node -o 0.{1-9}
+
+super + ctrl + alt + space
+	bspc node -p cancel
+
+super + ctrl + shift + space
+	bspc query -N -d | xargs -I id -n 1 bspc node id -p cancel
+
+# ===== mover / redimensionar =====
+
+# mover ventana flotante
+super + ctrl + {Left,Down,Up,Right}
+	bspc node -v {-20 0,0 20,0 -20,20 0}
+
+# redimensionar
+super + alt + {Left,Down,Up,Right}
+	hackenv-resize {west,south,north,east}
+
+# ===== audio =====
+
+ctrl + shift + {Up,Down}
+	pamixer --{increase,decrease} 5
+ctrl + shift + m
+	pamixer --toggle-mute
+XF86Audio{RaiseVolume,LowerVolume}
+	pamixer --{increase,decrease} 5
+XF86AudioMute
+	pamixer --toggle-mute
+
+# ===== capturas (se guardan en ~/Pictures/Screenshots) =====
+
+Print
+	flameshot full -p ~/Pictures/Screenshots
+ctrl + Print
+	flameshot gui -p ~/Pictures/Screenshots

@@ -1,0 +1,8 @@
+# hackenv theme: midnight (por defecto) — azul Kali sobre negro profundo
+THEME_NAME="midnight"
+BG="#0b0f14"; BG_ALT="#121820"; BG_SEL="#1c2530"
+FG="#d3dae3"; FG_DIM="#5c6773"
+ACCENT="#3d8bfd"; ACCENT2="#22d3ee"
+RED="#f0566a"; GREEN="#3fd68f"; YELLOW="#f4c95d"
+C0="#121820"; C1="#f0566a"; C2="#3fd68f"; C3="#f4c95d"; C4="#3d8bfd"; C5="#b07cf7"; C6="#22d3ee"; C7="#d3dae3"
+C8="#4b5563"; C9="#ff7a8a"; C10="#6ee7b7"; C11="#fde68a"; C12="#7cb3ff"; C13="#c9a3ff"; C14="#67e8f9"; C15="#f5f7fa"

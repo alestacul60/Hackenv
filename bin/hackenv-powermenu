@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# hackenv-powermenu — bloquear / cerrar sesión / reiniciar / apagar, con confirmación.
+set -uo pipefail
+
+THEME="$HOME/.config/rofi/theme.rasi"
+i_lock=$'\xf3\xb0\x8c\xbe'; i_logout=$'\xf3\xb0\x8d\x83'
+i_restart=$'\xf3\xb0\x9c\x89'; i_power=$'\xf3\xb0\x90\xa5'
+
+lock="$i_lock  Bloquear"
+logout="$i_logout  Cerrar sesión"
+reboot="$i_restart  Reiniciar"
+shutdown="$i_power  Apagar"
+
+read -r secs _ < /proc/uptime 2>/dev/null; secs=${secs%.*}
+up="$(( ${secs:-0} / 3600 ))h $(( ${secs:-0} % 3600 / 60 ))m"
+
+confirm() {
+  local ans
+  ans=$(printf 'No\nSí\n' | rofi -dmenu -i -no-custom -p "¿$1?" -theme "$THEME" \
+          -theme-str 'window {width: 260px;} listview {lines: 2;}') || return 1
+  [[ $ans == "Sí" ]]
+}
+
+choice=$(printf '%s\n' "$lock" "$logout" "$reboot" "$shutdown" |
+  rofi -dmenu -i -no-custom -p "sesión" -mesg "encendido: ${up:-?}" -theme "$THEME" \
+       -theme-str 'window {width: 320px;} listview {lines: 4;}') || exit 0
+
+case $choice in
+  "$lock")     hackenv-lock ;;
+  "$logout")   confirm "Cerrar sesión" && bspc quit ;;
+  "$reboot")   confirm "Reiniciar" && systemctl reboot ;;
+  "$shutdown") confirm "Apagar" && systemctl poweroff ;;
+esac

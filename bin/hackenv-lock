@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# hackenv-lock — bloquea la pantalla (i3lock-fancy si está, si no i3lock con el color del tema).
+set -u
+pgrep -u "$UID" -x i3lock >/dev/null && exit 0     # ya está bloqueada
+if command -v i3lock-fancy >/dev/null; then
+  exec i3lock-fancy -p 2>/dev/null || exec i3lock-fancy
+fi
+# shellcheck disable=SC1091
+source "${XDG_CONFIG_HOME:-$HOME/.config}/hackenv/colors.sh" 2>/dev/null
+exec i3lock -n -c "${BG:-#0b0f14}"

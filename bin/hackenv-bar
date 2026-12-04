@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# hackenv-bar — (re)lanza polybar en cada monitor de forma segura.
+set -uo pipefail
+
+readonly RUN_DIR="${XDG_RUNTIME_DIR:-/tmp}/hackenv-$UID"
+readonly CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hackenv"
+readonly CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/hackenv"
+readonly CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/polybar/config.ini"
+mkdir -p "$RUN_DIR" "$CACHE_DIR"
+
+# Un solo relanzamiento a la vez (el watchdog respeta este lock).
+exec 8>"$RUN_DIR/polybar.lock"
+flock -w 10 8 || exit 1
+
+# Sin los archivos de tema, polybar no arranca: se regeneran.
+if [[ ! -s "$CONF_DIR/colors.ini" || ! -s "$CONF_DIR/icons.ini" ]]; then
+  hackenv theme --rerender >/dev/null 2>&1
+fi
+
+# Cierre ordenado, con tiempo límite (el original podía quedar colgado para siempre).
+if pgrep -u "$UID" -x polybar >/dev/null; then
+  polybar-msg cmd quit >/dev/null 2>&1 || pkill -u "$UID" -x polybar
+  for _ in {1..20}; do pgrep -u "$UID" -x polybar >/dev/null || break; sleep 0.1; done
+  pkill -9 -u "$UID" -x polybar 2>/dev/null
+fi
+
+# Misma fuente que usa el watchdog para detectar cambios: los monitores que polybar puede usar.
+mapfile -t monitors < <(polybar --list-monitors 2>/dev/null | cut -d: -f1)
+(( ${#monitors[@]} )) || monitors=("")
+
+for m in "${monitors[@]}"; do
+  MONITOR=$m setsid -f polybar --log=warning --reload main -c "$CONFIG" >>"$CACHE_DIR/polybar.log" 2>&1 8>&-
+done
+echo "${#monitors[@]}" > "$RUN_DIR/polybar.count"
+
+# Damos un momento para que levanten antes de soltar el lock.
+for _ in {1..30}; do
+  (( $(pgrep -u "$UID" -xc polybar) >= ${#monitors[@]} )) && break
+  sleep 0.1
+done

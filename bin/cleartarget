@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# cleartarget — borra el objetivo de la barra.
+set -uo pipefail
+home=$HOME
+# shellcheck disable=SC1091
+[[ -r /etc/hackenv.conf ]] && source /etc/hackenv.conf && home=${HACKENV_HOME:-$HOME}
+file="$home/.config/hackenv/target"
+[[ -e $file ]] && : > "$file"
+echo "objetivo borrado"

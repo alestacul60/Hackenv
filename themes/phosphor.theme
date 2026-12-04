@@ -1,0 +1,8 @@
+# hackenv theme: phosphor — verde de monitor CRT
+THEME_NAME="phosphor"
+BG="#050a06"; BG_ALT="#0b140d"; BG_SEL="#13251a"
+FG="#b6f2c4"; FG_DIM="#4d7a5a"
+ACCENT="#39d353"; ACCENT2="#7ee787"
+RED="#ff5f56"; GREEN="#39d353"; YELLOW="#e3d26f"
+C0="#0b140d"; C1="#ff5f56"; C2="#39d353"; C3="#e3d26f"; C4="#3fb7a2"; C5="#a5d6a7"; C6="#7ee787"; C7="#b6f2c4"
+C8="#355a40"; C9="#ff8a80"; C10="#7ee787"; C11="#f0e68c"; C12="#69d2c0"; C13="#c8e6c9"; C14="#a7f3b5"; C15="#e8ffe8"

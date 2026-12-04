@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# hackenv-picom start|restart|stop — arranca picom con el backend adecuado.
+#   auto (defecto): xrender en máquinas virtuales (estable), glx en hardware real (fluido).
+#   Si el watchdog detectó crasheos, respeta el modo degradado.
+set -uo pipefail
+
+readonly RUN_DIR="${XDG_RUNTIME_DIR:-/tmp}/hackenv-$UID"
+readonly CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hackenv"
+readonly CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/hackenv"
+readonly CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/picom/picom.conf"
+mkdir -p "$RUN_DIR" "$CACHE_DIR"
+
+exec 7>"$RUN_DIR/picom.lock"
+flock -w 10 7 || exit 1
+
+stop() {
+  pkill -u "$UID" -x picom 2>/dev/null || return 0
+  for _ in {1..20}; do pgrep -u "$UID" -x picom >/dev/null || return 0; sleep 0.1; done
+  pkill -9 -u "$UID" -x picom 2>/dev/null
+}
+
+choose_backend() {
+  local mode degraded
+  mode=$(cat "$CONF_DIR/compositor" 2>/dev/null || echo auto)
+  degraded=$(cat "$RUN_DIR/picom.degraded" 2>/dev/null || true)
+  [[ $degraded == off || $mode == off ]] && { echo off; return; }
+  [[ $degraded == xrender ]] && { echo xrender; return; }
+  case $mode in
+    glx|xrender) echo "$mode" ;;
+    *) if systemd-detect-virt -q 2>/dev/null; then echo xrender; else echo glx; fi ;;
+  esac
+}
+
+start() {
+  local backend
+  backend=$(choose_backend)
+  echo "$backend" > "$RUN_DIR/picom.backend"
+  [[ $backend == off ]] && return 0
+  pgrep -u "$UID" -x picom >/dev/null && return 0
+  local extra=()
+  [[ $backend == glx ]] && extra=(--vsync)
+  setsid -f picom --config "$CONFIG" --backend "$backend" "${extra[@]}" >>"$CACHE_DIR/picom.log" 2>&1 7>&-
+}
+
+case "${1:-start}" in
+  start)   start ;;
+  stop)    stop ;;
+  restart) stop; start ;;
+  *) echo "uso: hackenv-picom start|restart|stop" >&2; exit 1 ;;
+esac

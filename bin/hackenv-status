@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# hackenv-status lan|vpn|target [--copy] — módulos de polybar.
+# Nunca falla: ante cualquier error imprime un estado neutro, así la barra no se rompe.
+set -u
+
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hackenv"
+# shellcheck disable=SC1091
+source "$CONF_DIR/colors.sh" 2>/dev/null
+: "${FG:=#d3dae3}" "${FG_DIM:=#5c6773}" "${ACCENT:=#3d8bfd}" "${ACCENT2:=#22d3ee}" "${GREEN:=#3fd68f}"
+
+I_LAN=$'\xf3\xb0\x88\x80'; I_LAN_OFF=$'\xf3\xb0\x8c\x99'
+I_VPN=$'\xf3\xb0\x96\x82'; I_VPN_OFF=$'\xf3\xb0\xa6\x9e'
+I_TARGET=$'\xf3\xb0\x93\xbe'
+
+target_file() {
+  local home=$HOME
+  # shellcheck disable=SC1091
+  [[ -r /etc/hackenv.conf ]] && source /etc/hackenv.conf && home=${HACKENV_HOME:-$HOME}
+  echo "$home/.config/hackenv/target"
+}
+
+ipv4_of() { ip -4 -o addr show dev "$1" 2>/dev/null | awk '{split($4,a,"/"); print a[1]; exit}'; }
+
+lan_iface() { ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}'; }
+
+vpn_iface() {
+  ip -4 -o addr show 2>/dev/null | awk '{print $2}' | grep -E '^(tun|tap|wg|ppp)[0-9]+$' | head -n1
+}
+
+copy() {
+  [[ -n $1 ]] || return 0
+  printf '%s' "$1" | xclip -selection clipboard 2>/dev/null
+  command -v notify-send >/dev/null && notify-send -a hackenv -u low "Copiado" "$1"
+}
+
+case "${1:-}" in
+  lan)
+    ifc=$(lan_iface); ip=""
+    [[ -n $ifc ]] && ip=$(ipv4_of "$ifc")
+    if [[ ${2:-} == --copy ]]; then copy "$ip"; exit 0; fi
+    if [[ -n $ip ]]; then echo "%{F$ACCENT}$I_LAN%{F-} $ip"
+    else echo "%{F$FG_DIM}$I_LAN_OFF sin red%{F-}"; fi ;;
+  vpn)
+    ifc=$(vpn_iface); ip=""
+    [[ -n $ifc ]] && ip=$(ipv4_of "$ifc")
+    if [[ ${2:-} == --copy ]]; then copy "$ip"; exit 0; fi
+    if [[ -n $ip ]]; then echo "%{F$GREEN}$I_VPN%{F-} $ip"
+    else echo "%{F$FG_DIM}$I_VPN_OFF vpn off%{F-}"; fi ;;
+  target)
+    f=$(target_file); ip=""; name=""
+    [[ -r $f ]] && read -r ip name _ < "$f"
+    # solo caracteres seguros: un nombre raro no puede romper los tags de polybar
+    ip=${ip//[^0-9A-Za-z.:_-]/}; name=${name//[^0-9A-Za-z._-]/}; name=${name:0:24}
+    if [[ ${2:-} == --copy ]]; then copy "$ip"; exit 0; fi
+    # (el nombre se arma aparte: un "}" dentro de ${name:+...} cerraría la expansión antes de tiempo)
+    label=""
+    [[ -n $name ]] && label="  %{F$FG_DIM}$name%{F-}"
+    if [[ -n $ip ]]; then echo "%{F$ACCENT2}$I_TARGET%{F-} $ip$label"
+    else echo "%{F$FG_DIM}$I_TARGET sin objetivo%{F-}"; fi ;;
+  *) echo "uso: hackenv-status lan|vpn|target [--copy]" >&2; exit 1 ;;
+esac
+exit 0

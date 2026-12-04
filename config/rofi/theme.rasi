@@ -1,0 +1,110 @@
+/* rofi — hackenv. Limpio, sin redondeos, sin líneas de más. Colores: ~/.config/hackenv/colors.rasi */
+
+configuration {
+  modi: "drun,run,window";
+  show-icons: true;
+  icon-theme: "Papirus-Dark";
+  drun-display-format: "{name}";
+  display-drun: "apps";
+  display-run: "run";
+  display-window: "ventanas";
+  window-format: "{w}  {c}  {t}";
+  terminal: "kitty";
+  disable-history: false;
+  sort: true;
+}
+
+@import "~/.config/hackenv/colors.rasi"
+
+* {
+  font: "Hack Nerd Font 11";
+  background-color: transparent;
+  text-color: @fg;
+  margin: 0;
+  padding: 0;
+  spacing: 0;
+}
+
+window {
+  location: center;
+  width: 560px;
+  background-color: @bg;
+  border: 1px;
+  border-color: @sel;
+  border-radius: 0;
+}
+
+mainbox {
+  children: [ inputbar, message, listview ];
+}
+
+inputbar {
+  children: [ prompt, entry ];
+  background-color: @bg-alt;
+}
+
+prompt {
+  padding: 10px 4px 10px 14px;
+  text-color: @accent;
+}
+
+entry {
+  padding: 10px 12px;
+  placeholder: "buscar…";
+  placeholder-color: @dim;
+  cursor: text;
+}
+
+message {
+  padding: 6px 14px;
+}
+
+textbox {
+  text-color: @dim;
+}
+
+listview {
+  lines: 9;
+  columns: 1;
+  fixed-height: false;
+  scrollbar: false;
+  padding: 4px 0;
+}
+
+element {
+  padding: 7px 12px;
+  spacing: 10px;
+  children: [ element-icon, element-text ];
+}
+
+element-icon {
+  size: 18px;
+}
+
+element-text {
+  vertical-align: 0.5;
+  text-color: inherit;
+}
+
+element normal.normal,
+element alternate.normal {
+  text-color: @fg;
+}
+
+element selected.normal {
+  background-color: @sel;
+  text-color: @accent;
+  border: 0 0 0 3px;
+  border-color: @accent;
+}
+
+element normal.urgent,
+element alternate.urgent,
+element selected.urgent {
+  text-color: @red;
+}
+
+element normal.active,
+element alternate.active {
+  text-color: @accent2;
+}

@@ -1,0 +1,8 @@
+# hackenv theme: redteam — rojo sobre grafito
+THEME_NAME="redteam"
+BG="#0e0e10"; BG_ALT="#17171a"; BG_SEL="#26262b"
+FG="#e4e4e7"; FG_DIM="#71717a"
+ACCENT="#ef4444"; ACCENT2="#f97316"
+RED="#ef4444"; GREEN="#22c55e"; YELLOW="#eab308"
+C0="#17171a"; C1="#ef4444"; C2="#22c55e"; C3="#eab308"; C4="#60a5fa"; C5="#c084fc"; C6="#2dd4bf"; C7="#d4d4d8"
+C8="#52525b"; C9="#f87171"; C10="#4ade80"; C11="#facc15"; C12="#93c5fd"; C13="#d8b4fe"; C14="#5eead4"; C15="#fafafa"

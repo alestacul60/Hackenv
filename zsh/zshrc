@@ -1,0 +1,118 @@
+# hackenv — configuración de zsh compartida (usuario y root).
+# Tu ~/.zshrc solo hace 'source' de este archivo; tus cambios van en ~/.zshrc debajo.
+
+# Prompt instantáneo de powerlevel10k (tiene que ir primero)
+if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+fi
+
+HACKENV_SHARE=/usr/local/share/hackenv
+typeset -U path
+path=(/usr/local/bin $HOME/.local/bin $path)
+
+# ---------- opciones ----------
+setopt autocd interactivecomments magicequalsubst nonomatch notify numericglobsort promptsubst
+setopt hist_expire_dups_first hist_ignore_dups hist_ignore_space hist_verify share_history extended_history
+HISTFILE=~/.zsh_history
+HISTSIZE=50000
+SAVEHIST=50000
+WORDCHARS=${WORDCHARS//\/}
+
+# ---------- teclas (las del entorno original) ----------
+bindkey -e
+bindkey '^U'      backward-kill-line   # ctrl + U
+bindkey '^[[3~'   delete-char          # supr
+bindkey '^[[1;3C' forward-word         # alt + →
+bindkey '^[[1;3D' backward-word        # alt + ←
+bindkey '^[[1;5C' forward-word         # ctrl + →
+bindkey '^[[1;5D' backward-word        # ctrl + ←
+bindkey '^[[H'    beginning-of-line    # inicio
+bindkey '^[[F'    end-of-line          # fin
+bindkey '^[[Z'    undo                 # shift + tab
+
+# esc esc: agrega/quita 'sudo' al comando (como el plugin 'sudo' de Oh My Zsh)
+_hackenv_sudo() {
+  [[ -z $BUFFER ]] && LBUFFER="$(fc -ln -1)"
+  if [[ $BUFFER == sudo\ * ]]; then LBUFFER="${LBUFFER#sudo }"; else LBUFFER="sudo $LBUFFER"; fi
+}
+zle -N _hackenv_sudo
+bindkey '\e\e' _hackenv_sudo
+
+# ---------- completado ----------
+autoload -Uz compinit
+compinit -d ~/.cache/zcompdump
+zstyle ':completion:*' auto-description 'especificar: %d'
+zstyle ':completion:*' completer _expand _complete _correct _approximate
+zstyle ':completion:*' format 'Completando %d'
+zstyle ':completion:*' group-name ''
+zstyle ':completion:*' menu select=2
+(( $+commands[dircolors] )) && eval "$(dircolors -b)"
+zstyle ':completion:*:default' list-colors ${(s.:.)LS_COLORS}
+zstyle ':completion:*' matcher-list '' 'm:{a-z}={A-Z}' 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=* l:|=*'
+zstyle ':completion:*' use-compctl false
+zstyle ':completion:*' verbose true
+zstyle ':completion:*:*:kill:*:processes' list-colors '=(#b) #([0-9]#)*=0=01;31'
+zstyle ':completion:*:kill:*' command 'ps -u $USER -o pid,%cpu,tty,cputime,cmd'
+
+# ---------- plugins (si falta alguno, se saltea sin error) ----------
+for _f in /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh; do
+  [[ -r $_f ]] && source $_f
+done
+ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'
+
+# fzf: ctrl+r historial, ctrl+t archivos, alt+c carpetas
+if (( $+commands[fzf] )); then
+  if fzf --zsh >/dev/null 2>&1; then
+    source <(fzf --zsh)
+  else
+    for _f in /usr/share/doc/fzf/examples/key-bindings.zsh /usr/share/doc/fzf/examples/completion.zsh; do
+      [[ -r $_f ]] && source $_f
+    done
+  fi
+fi
+unset _f
+
+# ---------- alias ----------
+if (( $+commands[lsd] )); then
+  alias ls='lsd --group-dirs=first'
+  alias l='lsd --group-dirs=first'
+  alias ll='lsd -lh --group-dirs=first'
+  alias la='lsd -a --group-dirs=first'
+  alias lla='lsd -lha --group-dirs=first'
+else
+  alias ls='ls --color=auto'; alias ll='ls -lh'; alias la='ls -A'; alias lla='ls -lhA'
+fi
+if (( $+commands[batcat] )); then _bat=batcat; elif (( $+commands[bat] )); then _bat=bat; fi
+if [[ -n ${_bat:-} ]]; then
+  alias cat="$_bat"
+  alias catn='command cat'
+  alias catnl="$_bat --paging=never"
+fi
+unset _bat
+alias grep='grep --color=auto'
+alias diff='diff --color=auto'
+alias ip='ip --color=auto'
+alias whichSystem='whichsystem'
+alias whichSystem.py='whichsystem'
+
+# ---------- funciones ----------
+# búsqueda de archivos con vista previa (fzf-lovely del entorno original)
+fzf-lovely() {
+  local preview='[[ $(file --mime {}) =~ binary ]] && echo {} es binario ||
+    (batcat --style=numbers --color=always {} || bat --style=numbers --color=always {} || cat {}) 2>/dev/null | head -500'
+  if [[ $1 == h ]]; then fzf -m --reverse --preview-window down:20 --preview "$preview"
+  else fzf -m --preview "$preview"; fi
+}
+
+# ---------- prompt ----------
+if [[ -r $HACKENV_SHARE/powerlevel10k/powerlevel10k.zsh-theme ]]; then
+  source $HACKENV_SHARE/powerlevel10k/powerlevel10k.zsh-theme
+  if [[ -r ~/.p10k.zsh ]]; then source ~/.p10k.zsh            # personalización propia
+  else source $HACKENV_SHARE/zsh/p10k.zsh; fi
+else
+  PROMPT='%F{4}%~%f %(?.%F{2}.%F{1})❯%f '                       # respaldo si falta p10k
+fi
+
+# resaltado de sintaxis: tiene que ir al final
+[[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && \
+  source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh

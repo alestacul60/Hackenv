@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# settarget IP [NOMBRE] — fija la máquina víctima que muestra la barra.
+# settarget            — muestra el objetivo actual
+# Funciona igual como usuario o como root (escribe en el archivo del usuario de la sesión).
+set -uo pipefail
+
+home=$HOME
+# shellcheck disable=SC1091
+[[ -r /etc/hackenv.conf ]] && source /etc/hackenv.conf && home=${HACKENV_HOME:-$HOME}
+file="$home/.config/hackenv/target"
+
+if (( $# == 0 )); then
+  [[ -s $file ]] && cat "$file" || echo "sin objetivo (uso: settarget IP [NOMBRE])"
+  exit 0
+fi
+if (( $# > 2 )); then echo "uso: settarget IP [NOMBRE]" >&2; exit 1; fi
+
+ip=$1; name=${2:-}
+if ! [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || $ip =~ ^[0-9A-Fa-f:]+:[0-9A-Fa-f:]*$ || $ip =~ ^[A-Za-z0-9.-]+$ ]]; then
+  echo "settarget: '$ip' no parece una IP o un host" >&2; exit 1
+fi
+if [[ -n $name && ! $name =~ ^[A-Za-z0-9._-]{1,32}$ ]]; then
+  echo "settarget: el nombre solo admite letras, números, . _ - (máx. 32)" >&2; exit 1
+fi
+
+mkdir -p "$(dirname "$file")"
+# 'cat >' conserva el dueño del archivo: si root lo actualiza, el usuario lo sigue pudiendo editar.
+printf '%s %s\n' "$ip" "$name" | cat > "$file"
+if [[ $EUID -eq 0 && -n ${HACKENV_USER:-} ]]; then chown "$HACKENV_USER": "$file" 2>/dev/null; fi
+echo "objetivo: $ip${name:+ ($name)}"

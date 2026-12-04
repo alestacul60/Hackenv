@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""whichsystem IP — adivina el sistema operativo por el TTL de un ping."""
+import ipaddress
+import re
+import subprocess
+import sys
+
+
+def get_ttl(host: str):
+    try:
+        out = subprocess.run(["ping", "-c", "1", "-W", "2", host],
+                             capture_output=True, text=True, timeout=6).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r"ttl=(\d+)", out, re.IGNORECASE)
+    return int(m.group(1)) if m else None
+
+
+def guess(ttl: int) -> str:
+    if ttl <= 64:
+        return "Linux"
+    if ttl <= 128:
+        return "Windows"
+    return "Solaris/AIX o dispositivo de red"
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print(f"\n[!] Uso: {sys.argv[0].rsplit('/', 1)[-1]} <direccion-ip>\n")
+        return 1
+    host = sys.argv[1]
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host):
+            print(f"\n[!] '{host}' no es una IP ni un host válido\n")
+            return 1
+    ttl = get_ttl(host)
+    if ttl is None:
+        print(f"\n\t{host}: sin respuesta al ping (¿host caído o ICMP filtrado?)\n")
+        return 2
+    print(f"\n\t{host} (ttl -> {ttl}): {guess(ttl)}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

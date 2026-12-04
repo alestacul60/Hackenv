@@ -1,0 +1,2 @@
+/* rofi — hackenv: si se abre rofi sin -theme, usa el tema del entorno */
+@theme "~/.config/rofi/theme.rasi"

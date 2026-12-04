@@ -1,0 +1,46 @@
+/* rofi — selector de fondos (setwall). Grilla de miniaturas. */
+
+@import "~/.config/rofi/theme.rasi"
+
+window {
+  width: 1180px;
+}
+
+listview {
+  columns: 5;
+  lines: 2;
+  flow: horizontal;
+  padding: 10px;
+  spacing: 10px;
+}
+
+element {
+  orientation: vertical;
+  padding: 6px 6px 8px 6px;
+  spacing: 6px;
+  children: [ element-icon, element-text ];
+  border: 1px;
+  border-color: @sel;
+}
+
+element normal.normal,
+element alternate.normal {
+  text-color: @dim;
+}
+
+element selected.normal {
+  background-color: @bg-alt;
+  text-color: @accent;
+  border: 2px;
+  border-color: @accent;
+}
+
+element-icon {
+  size: 208px;
+  horizontal-align: 0.5;
+}
+
+element-text {
+  horizontal-align: 0.5;
+  text-color: inherit;
+}

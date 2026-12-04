@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# extractPorts ARCHIVO — lee un escaneo de nmap en formato grepeable (-oG)
+# y copia los puertos abiertos al portapapeles, listos para: nmap -p<pegar> -sCV IP
+set -uo pipefail
+
+if (( $# != 1 )) || [[ ! -r $1 ]]; then
+  echo "uso: extractPorts ARCHIVO   (salida de nmap -oG ARCHIVO)" >&2; exit 1
+fi
+
+ports=$(grep -oP '\d{1,5}/open' "$1" | cut -d/ -f1 | sort -un | paste -sd, -)
+ips=$(grep -oP '^Host: \K[0-9a-fA-F.:]+' "$1" | sort -u | paste -sd' ' -)
+
+if [[ -z $ports ]]; then
+  echo "[!] No hay puertos abiertos en $1 (¿es un archivo -oG?)" >&2; exit 1
+fi
+
+printf '\n[*] Extrayendo información...\n\n'
+printf '\t[*] Dirección IP:     %s\n' "${ips:-?}"
+printf '\t[*] Puertos abiertos: %s\n\n' "$ports"
+
+if [[ -n ${DISPLAY:-} ]] && command -v xclip >/dev/null && printf '%s' "$ports" | xclip -selection clipboard 2>/dev/null; then
+  printf '[*] Puertos copiados al portapapeles\n\n'
+else
+  printf '[!] No pude copiar al portapapeles (sin sesión gráfica o sin xclip)\n\n'
+fi

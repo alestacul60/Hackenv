@@ -1,0 +1,377 @@
+#!/usr/bin/env bash
+# hackenv — comando central del entorno.
+#   hackenv theme [NOMBRE]     aplica un tema (sin nombre: selector visual)
+#   hackenv wall  [...]        cambia el fondo (atajo a setwall)
+#   hackenv reload             reinicia barra, compositor, notificaciones y atajos
+#   hackenv doctor [--fix]     diagnostica (y repara) el entorno
+#   hackenv status             estado de los servicios
+#   hackenv logs [servicio]    muestra logs (polybar, picom, sxhkd, dunst, watchdog)
+#   hackenv compositor MODO    auto | glx | xrender | off
+set -uo pipefail
+
+readonly VERSION="1.0.0"
+readonly SHARE="/usr/local/share/hackenv"
+readonly CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hackenv"
+readonly CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/hackenv"
+readonly RUN_DIR="${XDG_RUNTIME_DIR:-/tmp}/hackenv-$UID"
+readonly USER_THEMES="$CONF_DIR/themes"
+readonly THEME_KEYS=(BG BG_ALT BG_SEL FG FG_DIM ACCENT ACCENT2 RED GREEN YELLOW
+                     C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 C10 C11 C12 C13 C14 C15)
+
+mkdir -p "$CONF_DIR" "$CACHE_DIR" "$RUN_DIR" 2>/dev/null
+
+# ---------- salida ----------
+if [[ -t 1 ]]; then
+  c_ok=$'\e[32m'; c_err=$'\e[31m'; c_warn=$'\e[33m'; c_b=$'\e[1m'; c_0=$'\e[0m'
+else
+  c_ok=; c_err=; c_warn=; c_b=; c_0=
+fi
+ok()   { printf '  %s✔%s %s\n' "$c_ok" "$c_0" "$*"; }
+bad()  { printf '  %s✘%s %s\n' "$c_err" "$c_0" "$*"; }
+warn() { printf '  %s!%s %s\n' "$c_warn" "$c_0" "$*"; }
+die()  { printf '%s[hackenv]%s %s\n' "$c_err" "$c_0" "$*" >&2; exit 1; }
+notify() { command -v notify-send >/dev/null && [[ -n "${DISPLAY:-}" ]] && notify-send -a hackenv "$@" 2>/dev/null; return 0; }
+has_display() { [[ -n "${DISPLAY:-}" ]] && xset q >/dev/null 2>&1; }
+# ¿Hay un proceso vivo con ese nombre? (ignora zombis, que pgrep contaría como "corriendo")
+alive() { ps -u "$UID" -o stat=,comm= 2>/dev/null | awk -v n="$1" '$2 == n && $1 !~ /^Z/ {f=1} END {exit !f}'; }
+
+# Escritura atómica: si algo falla a mitad de camino, el archivo viejo queda intacto.
+atomic_write() {
+  local dest=$1 tmp
+  mkdir -p "$(dirname "$dest")"
+  tmp=$(mktemp "${dest}.XXXXXX") || return 1
+  if cat > "$tmp"; then mv -f "$tmp" "$dest"; else rm -f "$tmp"; return 1; fi
+}
+
+# ---------- temas ----------
+theme_file() {
+  local name=$1
+  [[ $name =~ ^[A-Za-z0-9_-]+$ ]] || return 1
+  if   [[ -f "$USER_THEMES/$name.theme" ]]; then echo "$USER_THEMES/$name.theme"
+  elif [[ -f "$SHARE/themes/$name.theme" ]]; then echo "$SHARE/themes/$name.theme"
+  else return 1; fi
+}
+
+list_themes() {
+  { ls "$SHARE/themes" "$USER_THEMES" 2>/dev/null; } | sed -n 's/\.theme$//p' | sort -u
+}
+
+current_theme() { cat "$CONF_DIR/current-theme" 2>/dev/null || echo midnight; }
+
+# Carga y valida un tema en el shell actual. No escribe nada si el tema está incompleto.
+load_theme() {
+  local file key
+  file=$(theme_file "$1") || { bad "el tema '$1' no existe. Disponibles: $(list_themes | tr '\n' ' ')"; return 1; }
+  # shellcheck disable=SC1090
+  source "$file" || return 1
+  for key in "${THEME_KEYS[@]}"; do
+    [[ ${!key:-} =~ ^#[0-9A-Fa-f]{6}$ ]] || { bad "tema '$1': falta o es inválido $key"; return 1; }
+  done
+}
+
+# Íconos (Nerd Fonts v3, verificados). Se generan como UTF-8 real para polybar/rofi.
+render_icons() {
+  # Bytes UTF-8 explícitos: funcionan aunque el locale no sea UTF-8.
+  local -a icons=(
+    "logo"     $'\xef\x8c\xa7'      "lan"      $'\xf3\xb0\x88\x80'  "lan-off"  $'\xf3\xb0\x8c\x99'
+    "vpn"      $'\xf3\xb0\x96\x82'  "vpn-off"  $'\xf3\xb0\xa6\x9e'  "target"   $'\xf3\xb0\x93\xbe'
+    "cpu"      $'\xf3\xb0\xbb\xa0'  "mem"      $'\xf3\xb0\x8d\x9b'  "vol-low"  $'\xf3\xb0\x95\xbf'
+    "vol-mid"  $'\xf3\xb0\x96\x80'  "vol-high" $'\xf3\xb0\x95\xbe'  "vol-off"  $'\xf3\xb0\x96\x81'
+    "clock"    $'\xf3\xb0\x85\x90'  "power"    $'\xf3\xb0\x90\xa5'
+  )
+  local i
+  {
+    echo "; generado por hackenv — no editar"
+    echo "[icons]"
+    for ((i = 0; i < ${#icons[@]}; i += 2)); do echo "${icons[i]} = ${icons[i+1]}"; done
+  } | atomic_write "$CONF_DIR/icons.ini"
+}
+
+# mix COLOR1 COLOR2 PCT — mezcla PCT% de COLOR1 con el resto de COLOR2.
+mix() {
+  local a=${1#\#} b=${2#\#} p=$3 i out="#"
+  for i in 0 2 4; do
+    printf -v out '%s%02x' "$out" $(( (16#${a:i:2} * p + 16#${b:i:2} * (100 - p)) / 100 ))
+  done
+  echo "$out"
+}
+
+render_theme() {
+  local name=$1
+  load_theme "$name" || return 1
+  # Borde de la ventana activa: el acento apagado. Las inactivas no tienen borde visible.
+  [[ ${BORDER:-} =~ ^#[0-9A-Fa-f]{6}$ ]] || BORDER=$(mix "$ACCENT" "$BG" 55)
+
+  atomic_write "$CONF_DIR/colors.sh" <<EOF
+# generado por hackenv ($name) — no editar
+BG='$BG'; BG_ALT='$BG_ALT'; BG_SEL='$BG_SEL'; FG='$FG'; FG_DIM='$FG_DIM'
+ACCENT='$ACCENT'; ACCENT2='$ACCENT2'; RED='$RED'; GREEN='$GREEN'; YELLOW='$YELLOW'
+BORDER='$BORDER'
+EOF
+
+  atomic_write "$CONF_DIR/colors.ini" <<EOF
+; generado por hackenv ($name) — no editar
+[colors]
+bg = $BG
+bg-alt = $BG_ALT
+sel = $BG_SEL
+fg = $FG
+dim = $FG_DIM
+accent = $ACCENT
+accent2 = $ACCENT2
+red = $RED
+green = $GREEN
+yellow = $YELLOW
+EOF
+
+  atomic_write "$CONF_DIR/colors.rasi" <<EOF
+/* generado por hackenv ($name) — no editar */
+* {
+  bg: $BG; bg-alt: $BG_ALT; sel: $BG_SEL;
+  fg: $FG; dim: $FG_DIM;
+  accent: $ACCENT; accent2: $ACCENT2; red: $RED;
+}
+EOF
+
+  atomic_write "$CONF_DIR/kitty-theme.conf" <<EOF
+# generado por hackenv ($name) — no editar
+foreground $FG
+background $BG
+selection_foreground $BG
+selection_background $ACCENT
+cursor $FG
+cursor_text_color $BG
+url_color $ACCENT2
+active_border_color $BORDER
+inactive_border_color $BG
+bell_border_color $RED
+active_tab_foreground $BG
+active_tab_background $ACCENT
+inactive_tab_foreground $FG_DIM
+inactive_tab_background $BG_ALT
+tab_bar_background $BG
+color0 $C0
+color1 $C1
+color2 $C2
+color3 $C3
+color4 $C4
+color5 $C5
+color6 $C6
+color7 $C7
+color8 $C8
+color9 $C9
+color10 $C10
+color11 $C11
+color12 $C12
+color13 $C13
+color14 $C14
+color15 $C15
+EOF
+
+  # dunst no soporta includes en todas las versiones: se genera completo.
+  atomic_write "${XDG_CONFIG_HOME:-$HOME/.config}/dunst/dunstrc" <<EOF
+# generado por hackenv ($name) — se regenera con 'hackenv theme'
+[global]
+    monitor = 0
+    follow = mouse
+    width = 340
+    height = 120
+    origin = top-right
+    offset = 12x36
+    notification_limit = 4
+    corner_radius = 0
+    frame_width = 1
+    frame_color = "$BG_SEL"
+    separator_color = frame
+    gap_size = 6
+    padding = 10
+    horizontal_padding = 12
+    font = "Hack Nerd Font 10"
+    markup = full
+    format = "<b>%s</b>\n%b"
+    alignment = left
+    icon_position = off
+    show_age_threshold = -1
+    idle_threshold = 120
+    mouse_left_click = do_action, close_current
+    mouse_right_click = close_all
+
+[urgency_low]
+    background = "$BG"
+    foreground = "$FG_DIM"
+    frame_color = "$BG_SEL"
+    timeout = 3
+
+[urgency_normal]
+    background = "$BG"
+    foreground = "$FG"
+    frame_color = "$BORDER"
+    timeout = 5
+
+[urgency_critical]
+    background = "$BG"
+    foreground = "$FG"
+    frame_color = "$RED"
+    timeout = 0
+EOF
+
+  render_icons || return 1
+  echo "$name" | atomic_write "$CONF_DIR/current-theme"
+}
+
+# Aplica en vivo lo que se pueda sin cerrar nada.
+live_reload_theme() {
+  has_display || return 0
+  if pgrep -u "$UID" -x bspwm >/dev/null; then
+    bspc config focused_border_color "$BORDER"
+    bspc config normal_border_color "$BG"
+    bspc config active_border_color "$BG"
+    bspc config presel_feedback_color "$BORDER"
+  fi
+  pgrep -u "$UID" -x polybar >/dev/null && hackenv-bar >/dev/null 2>&1
+  pkill -USR1 -u "$UID" -x kitty 2>/dev/null   # kitty recarga su config con SIGUSR1
+  if pgrep -u "$UID" -x dunst >/dev/null; then
+    pkill -u "$UID" -x dunst; sleep 0.3          # el watchdog la vuelve a levantar
+    setsid -f dunst >>"$CACHE_DIR/dunst.log" 2>&1
+  fi
+}
+
+pick_theme() {
+  has_display || { list_themes; return 0; }
+  local cur choice
+  cur=$(current_theme)
+  choice=$(list_themes | rofi -dmenu -i -p "tema" -no-custom \
+             -mesg "actual: $cur" -theme "$HOME/.config/rofi/theme.rasi") || return 0
+  [[ -n $choice ]] && cmd_theme "$choice"
+}
+
+cmd_theme() {
+  case "${1:-}" in
+    "")         pick_theme ;;
+    -l|--list)  local cur; cur=$(current_theme)
+                while read -r t; do [[ $t == "$cur" ]] && echo "* $t" || echo "  $t"; done < <(list_themes) ;;
+    --rerender) render_theme "$(current_theme)" || render_theme midnight ;;
+    *)          local no_reload=0
+                [[ ${2:-} == --no-reload ]] && no_reload=1
+                render_theme "$1" || return 1
+                (( no_reload )) || live_reload_theme
+                ok "tema aplicado: $1"
+                notify "Tema" "$1" ;;
+  esac
+}
+
+# ---------- servicios ----------
+cmd_reload() {
+  has_display || die "no hay sesión gráfica (DISPLAY)."
+  [[ -f "$CONF_DIR/colors.ini" && -f "$CONF_DIR/icons.ini" ]] || cmd_theme --rerender
+  pkill -USR1 -u "$UID" -x sxhkd 2>/dev/null || setsid -f sxhkd >>"$CACHE_DIR/sxhkd.log" 2>&1
+  hackenv-bar
+  hackenv-picom restart
+  pkill -u "$UID" -x dunst 2>/dev/null; sleep 0.3
+  setsid -f dunst >>"$CACHE_DIR/dunst.log" 2>&1
+  pgrep -u "$UID" -f hackenv-watchdog >/dev/null || setsid -f hackenv-watchdog >/dev/null 2>&1 </dev/null   # sin heredar la terminal/pipe
+  # shellcheck disable=SC1091
+  source "$CONF_DIR/colors.sh" 2>/dev/null && live_reload_theme >/dev/null 2>&1
+  ok "entorno recargado"
+  notify "hackenv" "Entorno recargado"
+}
+
+cmd_compositor() {
+  local mode=${1:-}
+  case "$mode" in
+    auto|glx|xrender|off) ;;
+    "") echo "modo actual: $(cat "$CONF_DIR/compositor" 2>/dev/null || echo auto)"; return 0 ;;
+    *) die "uso: hackenv compositor auto|glx|xrender|off" ;;
+  esac
+  echo "$mode" | atomic_write "$CONF_DIR/compositor"
+  rm -f "$RUN_DIR/picom.degraded"
+  has_display && hackenv-picom restart
+  ok "compositor: $mode"
+}
+
+cmd_status() {
+  local s
+  echo "${c_b}hackenv $VERSION${c_0}  tema: $(current_theme)  compositor: $(cat "$CONF_DIR/compositor" 2>/dev/null || echo auto)"
+  echo "fondo: $(setwall --current 2>/dev/null || echo '-')"
+  for s in bspwm sxhkd polybar picom dunst; do
+    if alive "$s"; then ok "$s"; else bad "$s (no está corriendo)"; fi
+  done
+  if pgrep -u "$UID" -f hackenv-watchdog >/dev/null; then ok "watchdog"; else bad "watchdog"; fi
+}
+
+cmd_logs() {
+  local svc=${1:-}
+  if [[ -z $svc ]]; then find "$CACHE_DIR" -maxdepth 1 -name '*.log' -printf '%f\n' 2>/dev/null | sed 's/\.log$//' | sort; return 0; fi
+  [[ $svc =~ ^[a-z]+$ && -f "$CACHE_DIR/$svc.log" ]] || die "no hay log para '$svc'"
+  tail -n 60 "$CACHE_DIR/$svc.log"
+}
+
+# ---------- diagnóstico ----------
+cmd_doctor() {
+  local fix=0 install_mode=0 fails=0 c
+  for a in "$@"; do case $a in --fix) fix=1 ;; --install) install_mode=1 ;; esac; done
+  echo "${c_b}Comandos${c_0}"
+  for c in bspwm sxhkd polybar picom rofi kitty feh dunst zsh fzf xclip flameshot setwall hackenv-bar hackenv-watchdog settarget; do
+    if command -v "$c" >/dev/null; then ok "$c"; else bad "$c no instalado"; ((fails++)); fi
+  done
+  echo "${c_b}Recursos${c_0}"
+  if [[ $(fc-list : family 2>/dev/null) == *"Hack Nerd Font"* ]]; then ok "fuente Hack Nerd Font"
+  else bad "falta la fuente Hack Nerd Font (volvé a correr install.sh)"; ((fails++)); fi
+  [[ -r "$SHARE/powerlevel10k/powerlevel10k.zsh-theme" ]] && ok "powerlevel10k" || { bad "falta powerlevel10k"; ((fails++)); }
+  [[ -r /etc/hackenv.conf ]] && ok "/etc/hackenv.conf" || { bad "falta /etc/hackenv.conf"; ((fails++)); }
+  [[ $(getent passwd "$USER" | cut -d: -f7) == */zsh ]] && ok "shell por defecto: zsh" || warn "tu shell no es zsh (chsh -s \$(which zsh))"
+
+  echo "${c_b}Configuración${c_0}"
+  local f missing=0
+  for f in colors.ini icons.ini colors.rasi kitty-theme.conf colors.sh; do
+    [[ -s "$CONF_DIR/$f" ]] || { bad "falta $f"; missing=1; }
+  done
+  if (( missing )); then
+    if (( fix )); then cmd_theme --rerender >/dev/null && ok "archivos de tema regenerados"; else ((fails++)); fi
+  else ok "archivos de tema ($(current_theme))"; fi
+  for f in bspwm/bspwmrc sxhkd/sxhkdrc polybar/config.ini picom/picom.conf kitty/kitty.conf rofi/theme.rasi; do
+    [[ -f "$HOME/.config/$f" ]] && ok "$f" || { bad "falta ~/.config/$f"; ((fails++)); }
+  done
+  [[ -x "$HOME/.config/bspwm/bspwmrc" ]] || { bad "bspwmrc no es ejecutable"; (( fix )) && chmod +x "$HOME/.config/bspwm/bspwmrc" && ok "permiso corregido"; }
+  if setwall --current >/dev/null 2>&1; then ok "fondo: $(setwall --current)"; else warn "sin fondo guardado (se usa el de defecto)"; fi
+
+  if (( ! install_mode )) && has_display; then
+    echo "${c_b}Sesión${c_0}"
+    local s down=0
+    for s in bspwm sxhkd polybar dunst; do
+      alive "$s" && ok "$s" || { bad "$s caído"; down=$((down + 1)); }
+    done
+    if [[ $(cat "$CONF_DIR/compositor" 2>/dev/null) == off ]]; then ok "picom (desactivado a propósito)"
+    elif [[ $(cat "$RUN_DIR/picom.degraded" 2>/dev/null) == off ]]; then warn "picom apagado por el watchdog tras crasheos repetidos (hackenv compositor auto para reactivarlo)"
+    elif alive picom; then ok "picom ($(cat "$RUN_DIR/picom.backend" 2>/dev/null || echo '?'))"
+    else bad "picom caído"; down=$((down + 1)); fi
+    [[ $(cat "$RUN_DIR/picom.degraded" 2>/dev/null) == xrender ]] && warn "picom pasó a modo xrender por crasheos con glx"
+    pgrep -u "$UID" -f hackenv-watchdog >/dev/null && ok "watchdog" || { bad "watchdog caído"; down=$((down + 1)); }
+    if (( down )); then
+      if (( fix )); then cmd_reload; else fails=$((fails + down)); fi
+    fi
+  fi
+
+  echo
+  if (( fails )); then
+    bad "$fails problema(s)."; (( fix )) || echo "  Probá: ${c_b}hackenv doctor --fix${c_0}"; return 1
+  fi
+  ok "todo en orden"
+}
+
+usage() {
+  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+case "${1:-}" in
+  theme)      shift; cmd_theme "$@" ;;
+  wall)       shift; exec setwall "$@" ;;
+  reload)     cmd_reload ;;
+  doctor)     shift; cmd_doctor "$@" ;;
+  status)     cmd_status ;;
+  logs)       shift; cmd_logs "$@" ;;
+  compositor) shift; cmd_compositor "$@" ;;
+  version|-v|--version) echo "hackenv $VERSION" ;;
+  ""|help|-h|--help) usage ;;
+  *) usage; exit 1 ;;
+esac

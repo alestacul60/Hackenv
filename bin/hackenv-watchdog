@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# hackenv-watchdog — mantiene vivos sxhkd, polybar, picom y dunst.
+#
+# Si algo se cae, lo vuelve a levantar. Si se cae muchas veces seguidas:
+#   - picom: baja a un modo más seguro (glx -> xrender -> apagado), el escritorio sigue andando.
+#   - el resto: avisa con una notificación y espera un minuto antes de reintentar.
+# Termina solo cuando se cierra bspwm. Una sola instancia por usuario (flock).
+set -uo pipefail
+
+readonly RUN_DIR="${XDG_RUNTIME_DIR:-/tmp}/hackenv-$UID"
+readonly CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hackenv"
+readonly CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/hackenv"
+readonly LOG="$CACHE_DIR/watchdog.log"
+readonly INTERVAL=3          # segundos entre chequeos
+readonly WINDOW=120          # ventana para contar crasheos (s)
+readonly MAX_RESTARTS=4      # reinicios permitidos dentro de la ventana
+readonly COOLDOWN=60         # pausa tras demasiados crasheos (s)
+
+mkdir -p "$RUN_DIR" "$CACHE_DIR"
+exec 9>"$RUN_DIR/watchdog.lock"
+# Espera breve: si un watchdog anterior acaba de morir, su lock tarda un instante en liberarse.
+flock -w 5 9 || exit 0       # hay otro watchdog vivo: no se duplica
+
+log() {
+  # rotación simple: el log nunca pasa de ~256 KB
+  if [[ -f $LOG ]] && (( $(stat -c %s "$LOG" 2>/dev/null || echo 0) > 262144 )); then mv -f "$LOG" "$LOG.1"; fi
+  printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"
+}
+notify() { command -v notify-send >/dev/null && notify-send -a hackenv "$@" 2>/dev/null; return 0; }
+# Cuenta procesos vivos de un nombre, ignorando zombis (pgrep los contaría como "corriendo").
+alive() { ps -u "$UID" -o stat=,comm= 2>/dev/null | awk -v n="$1" '$2 == n && $1 !~ /^Z/ {c++} END {print c+0}'; }
+running() { (( $(alive "$1") > 0 )); }
+
+declare -A history=()        # servicio -> marcas de tiempo de reinicios
+declare -A paused_until=()   # servicio -> no tocar hasta este epoch
+
+# Devuelve 0 si se puede reiniciar; 1 si superó el límite de crasheos.
+budget_ok() {
+  local svc=$1 now t kept=()
+  now=$(date +%s)
+  for t in ${history[$svc]:-}; do (( now - t < WINDOW )) && kept+=("$t"); done
+  kept+=("$now")
+  history[$svc]="${kept[*]}"
+  (( ${#kept[@]} <= MAX_RESTARTS ))
+}
+
+# 9>&- : los hijos no deben heredar el lock del watchdog (si no, quedaría tomado para siempre).
+start() {
+  case $1 in
+    sxhkd)   setsid -f sxhkd >>"$CACHE_DIR/sxhkd.log" 2>&1 9>&- ;;
+    polybar) hackenv-bar >/dev/null 2>&1 9>&- ;;
+    picom)   hackenv-picom start >/dev/null 2>&1 9>&- ;;
+    dunst)   setsid -f dunst >>"$CACHE_DIR/dunst.log" 2>&1 9>&- ;;
+  esac
+}
+
+polybar_ok() {
+  local expected
+  expected=$(cat "$RUN_DIR/polybar.count" 2>/dev/null || echo 1)
+  (( $(alive polybar) >= expected ))
+}
+
+# ¿Se conectó o desconectó un monitor desde que se lanzó la barra?
+monitors_changed() {
+  local now expected
+  now=$(polybar --list-monitors 2>/dev/null | wc -l)
+  expected=$(cat "$RUN_DIR/polybar.count" 2>/dev/null || echo "$now")
+  (( now > 0 && now != expected ))
+}
+
+handle_failure() {
+  local svc=$1 now
+  now=$(date +%s)
+  (( now < ${paused_until[$svc]:-0} )) && return 0
+
+  if budget_ok "$svc"; then
+    log "$svc caído -> reiniciando"
+    start "$svc"
+    return 0
+  fi
+
+  if [[ $svc == picom ]]; then
+    # Degradación progresiva: el compositor es lo único prescindible.
+    local backend
+    backend=$(cat "$RUN_DIR/picom.backend" 2>/dev/null || echo glx)
+    if [[ $backend == glx ]]; then
+      echo "xrender" > "$RUN_DIR/picom.degraded"
+      log "picom crashea con glx -> paso a xrender"
+      notify "Compositor" "picom fallaba con GLX: pasé a modo xrender."
+    else
+      echo "off" > "$RUN_DIR/picom.degraded"
+      log "picom crashea también con xrender -> lo apago"
+      notify -u critical "Compositor desactivado" "picom crasheaba en bucle. El escritorio funciona igual.\nVolvé a activarlo con: hackenv compositor auto"
+    fi
+    history[picom]=""
+    start picom
+    return 0
+  fi
+
+  log "$svc crashea en bucle -> pausa de ${COOLDOWN}s (ver hackenv logs $svc)"
+  notify -u critical "$svc se cae seguido" "Reintento en ${COOLDOWN}s. Revisá: hackenv logs $svc"
+  paused_until[$svc]=$(( now + COOLDOWN ))
+  history[$svc]=""
+}
+
+log "watchdog iniciado (pid $$)"
+trap 'log "watchdog detenido"; exit 0' TERM INT
+
+# Primer arranque de la sesión: levanta lo que falte (no cuenta como crasheo).
+for svc in sxhkd dunst; do running "$svc" || { log "iniciando $svc"; start "$svc"; }; done
+polybar_ok || { log "iniciando polybar"; start polybar; }
+if [[ $(cat "$CONF_DIR/compositor" 2>/dev/null) != off ]]; then
+  running picom || { log "iniciando picom"; start picom; }
+fi
+sleep "$INTERVAL" 9>&-
+
+while running bspwm; do
+  running sxhkd || handle_failure sxhkd
+  running dunst || handle_failure dunst
+
+  # Si hackenv-bar está reiniciando la barra a propósito, no interferir.
+  if flock -n "$RUN_DIR/polybar.lock" true 2>/dev/null; then
+    if monitors_changed; then
+      log "cambió la cantidad de monitores -> relanzo la barra"
+      start polybar
+    else
+      polybar_ok || handle_failure polybar
+    fi
+  fi
+
+  if [[ $(cat "$CONF_DIR/compositor" 2>/dev/null) != off && $(cat "$RUN_DIR/picom.degraded" 2>/dev/null) != off ]] \
+     && flock -n "$RUN_DIR/picom.lock" true 2>/dev/null; then
+    running picom || handle_failure picom
+  fi
+
+  sleep "$INTERVAL" 9>&-
+done
+
+log "bspwm terminó -> watchdog sale"

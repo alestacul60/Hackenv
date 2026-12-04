@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# rmk [-f] ARCHIVO... — borrado seguro (sobrescribe antes de borrar). Pide confirmación salvo con -f.
+set -uo pipefail
+
+force=0
+[[ ${1:-} == -f ]] && { force=1; shift; }
+(( $# )) || { echo "uso: rmk [-f] ARCHIVO..." >&2; exit 1; }
+
+status=0
+for f in "$@"; do
+  if [[ ! -f $f || -L $f ]]; then echo "rmk: '$f' no es un archivo regular, lo salteo" >&2; status=1; continue; fi
+  if (( ! force )); then
+    read -r -p "¿Borrar de forma irrecuperable '$f'? [s/N] " ans
+    [[ $ans =~ ^[sSyY]$ ]] || { echo "salteado: $f"; continue; }
+  fi
+  command -v scrub >/dev/null && scrub -p dod -- "$f" >/dev/null 2>&1
+  shred -zun 10 -- "$f" && echo "borrado: $f" || status=1
+done
+exit $status

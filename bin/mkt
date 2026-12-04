@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# mkt — crea la estructura de trabajo para una máquina en la carpeta actual.
+set -euo pipefail
+mkdir -p nmap content exploits scripts
+echo "creado: nmap/ content/ exploits/ scripts/"
